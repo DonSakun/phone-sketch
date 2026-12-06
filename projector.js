@@ -1,3 +1,13 @@
+//Room set up
+
+shareSetup({
+  host: 'https://p5-phone-share.npuckett.workers.dev',
+  room: 'a1-onyx',
+  app: 'drinks',
+  me: { name: 'your name' }
+});
+
+
 // Making a drink — V1
 // Steps so far: the screen (1), sound unlock (2), words disappearing (3),
 // note on hold (4), move changes the pitch (5), drops appear and stay (6),
