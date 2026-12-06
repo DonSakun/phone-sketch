@@ -160,7 +160,7 @@ function mouseReleased(e) {
       stopNote();
     }
     stopReplay();
-  }
+  }}
 
 async function requestWakeLock() {
   try {
