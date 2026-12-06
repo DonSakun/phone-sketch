@@ -1,7 +1,7 @@
 // Shared projector screen — V2
 // The laptop page: one tap unlocks sound and joins the phones' Share
-// room, the artwork fills the window, and (later steps) every phone's
-// drops land inside the white circle — swirl to replay them all.
+// room, the artwork fills the window, and every phone's drops land
+// inside the white circle — swirl to replay them all (Step 5).
 // No tilt, no gravity here: drops appear and simply stay.
 
 // Room set up — the same room as sketch.js. Not `quiet`: this page must
@@ -18,6 +18,13 @@ shareSetup({
 // Image space; fitArtwork() maps it onto the screen every frame (Step 3
 // uses it to keep the drops inside the line).
 const CIRCLE = { x: 1286, y: 520, r: 438 };
+
+// Step 3 — drop geometry, in image space like the circle: dots are
+// ~60 px across (tuned by eye — ~100 of them fit inside the line
+// without crowding) and their centres stay 50 px clear of it (drop
+// radius + slack), so a dot never touches the stroke.
+const DROP_DIAMETER = 60;
+const SCATTER_R = CIRCLE.r - 50; // 438 - 50 = 388: the disc centres live in
 
 // The artwork and its transform (image space → screen) — recomputed
 // every frame, so windowResized() needs no extra maths. Step 3 reads
@@ -67,6 +74,75 @@ function fitArtwork(w, h) {
   return { s: s, x: x, y: y };
 }
 
+// Step 3 — the phones' drops, read from shared state.
+// Each phone owns one key: shared.drops.<nickname> = { name, drops:
+// [{ f, c }] } — the skill's unique-key rule (one shared array would
+// lose writes to last-write-wins). Keys are remembered in first-seen
+// order; that order is the replay order in Step 5. When a key's value
+// changes, that phone's dots are replaced wholesale — old ones removed,
+// new ones scattered — so re-sending never duplicates. A key that
+// vanishes (shareClear) takes its dots with it.
+let dropKeys = [];  // nicknames, first seen first
+let dropDots = {};  // nickname -> { sig, dots: [{ x, y, f, c }] } in image space
+
+// One scatter per drop: uniform in the disc (sqrt keeps it even instead
+// of piling into the middle), in IMAGE space — the artwork's transform
+// maps it to the screen each frame, so the dots stay glued to the
+// circle at any window size.
+function scatterDrops(payload) {
+  const dots = [];
+  const list = payload && Array.isArray(payload.drops) ? payload.drops : [];
+  for (const d of list) {
+    const a = random(TWO_PI);
+    const r = SCATTER_R * sqrt(random());
+    dots.push({
+      x: CIRCLE.x + cos(a) * r,
+      y: CIRCLE.y + sin(a) * r,
+      f: d.f, // Hz — the replay (Step 5) reads this back
+      c: d.c  // the palette hex the phone poured it with
+    });
+  }
+  return dots;
+}
+
+// Diff shared state against what's drawn: new or changed keys get
+// re-scattered, gone keys get dropped. Cheap enough to run every frame
+// (the payload is small; unchanged keys bail out on one string compare).
+function syncDrops() {
+  const src = (typeof shared !== 'undefined' && shared && shared.drops) ? shared.drops : {};
+
+  for (const key of Object.keys(dropDots)) {
+    if (!(key in src)) {
+      delete dropDots[key];
+      dropKeys.splice(dropKeys.indexOf(key), 1);
+    }
+  }
+
+  for (const key of Object.keys(src)) {
+    const sig = JSON.stringify(src[key]);
+    const prev = dropDots[key];
+    if (prev && prev.sig === sig) continue; // untouched — keep its dots
+    if (!prev) dropKeys.push(key);          // first seen: replay order
+    dropDots[key] = { sig: sig, dots: scatterDrops(src[key]) };
+  }
+}
+
+// Paint every phone's dots: image space → screen through the artwork's
+// transform. Motionless by design — no tilt, no gravity, no fade; a dot
+// stays until its phone sends again or the room is cleared.
+function drawDrops() {
+  noStroke();
+  const dia = DROP_DIAMETER * bgScale;
+  for (const key of dropKeys) {
+    const set = dropDots[key];
+    if (!set) continue;
+    for (const p of set.dots) {
+      fill(p.c);
+      ellipse(bgX + p.x * bgScale, bgY + p.y * bgScale, dia, dia);
+    }
+  }
+}
+
 function draw() {
   background(0); // black under everything — it shows in the letterbox
   if (!bgImage) return;
@@ -78,6 +154,9 @@ function draw() {
 
   // The artwork exactly as authored — no tint(), no colour maths.
   image(bgImage, t.x, t.y, bgImage.width * t.s, bgImage.height * t.s);
+
+  syncDrops(); // Step 3: diff shared state, (re)scatter what changed
+  drawDrops(); // ...and paint the dots inside the circle
 }
 
 function windowResized() {
