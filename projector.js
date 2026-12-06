@@ -3,7 +3,7 @@
 shareSetup({
   host: 'https://p5-phone-share.npuckett.workers.dev',
   room: 'a1-onyx',
-  app: 'drinks',
+  app: 'my-project',
   me: { name: 'thunchanok sakunapaibool' }
 });
 
