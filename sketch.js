@@ -132,9 +132,11 @@ async function setup() {
   blockSelection();
   // Step 18: one of the five strips at random — a fresh palette each load.
   paletteIndex = floor(random(PALETTES.length));
-  // Step 15: one box unlocks sound AND motion — iOS shows its motion
-  // permission dialog right after this tap (Android shows nothing).
-  enablePermissionsTap(['sensors', 'sound'], 'Tap to enable sound + motion');
+  // V2 Step 1: one box unlocks sound AND motion AND joins the share
+  // room — iOS shows its motion permission dialog right after this tap
+  // (Android shows nothing). 'gyro' is the skill's motion name (1.16.1);
+  // 'share' joins the room from the shareSetup() above.
+  enablePermissionsTap(['gyro', 'sound', 'share'], 'Tap to enable sound + motion');
   // The browser drops the wake lock while the page is hidden; the skill's
   // pattern asks again when it comes back (iOS only needs the first tap).
   document.addEventListener('visibilitychange', () => {
