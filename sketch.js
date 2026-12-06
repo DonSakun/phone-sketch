@@ -1,10 +1,19 @@
-//Room set up
+// Room set up
+
+// V2 Step 4: this phone's name in the room — phone-### , session-only
+// (a plain in-memory const; nothing stored, a reload invents a new one).
+// It rides in `me` so the projector's names list can tell phones apart.
+// `quiet: true`: this page only ever writes its own state and never
+// reads other phones' values — the skill's rule for such pages (an
+// older worker just ignores it; shareQuiet tells you which happened).
+const PHONE_NICK = 'phone-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
 
 shareSetup({
   host: 'https://p5-phone-share.npuckett.workers.dev',
   room: 'a1-onyx',
   app: 'my-project',
-  me: { name: 'Thunchanok Sakunapaibool' }
+  quiet: true,
+  me: { name: PHONE_NICK }
 });
 
 // Making a drink — V1
@@ -161,7 +170,50 @@ function draw() {
   drawDrops();
   if (replayWords) drawReplayWords(); // Step 14: from first full, for good
   else if (!wordsGone) drawHint();     // the two share the one spot at the top
+  drawSendButton(); // V2 Step 4: on top of everything
   advanceReplay(); // the sweep, once a swirl has started it
+}
+
+// V2 Step 4 — the send button: a small white circle in the bottom-right
+// corner, clear of the glass's foot (bottom-centre) and the top hint.
+// Size and place tuned by eye; the hit test is the same maths as the
+// drawing, so what you see is what you can press.
+const SEND_R = 22; // 44 px across
+
+function sendButtonPos() {
+  return { x: width - SEND_R - 14, y: height - SEND_R - 14 };
+}
+
+function overSendButton(x, y) {
+  const b = sendButtonPos();
+  return dist(x, y, b.x, b.y) <= SEND_R;
+}
+
+function drawSendButton() {
+  const b = sendButtonPos();
+  noStroke();
+  fill(255);
+  ellipse(b.x, b.y, SEND_R * 2, SEND_R * 2);
+}
+
+// Tap the button → send every drop poured so far, replace: one key of
+// this phone's own (the skill's unique-key rule), holding exactly the
+// drops the phone's own replay would play — the counted, un-doomed ones
+// (same filter as startReplay) — as { f: Hz, c: palette hex }. Pressing
+// again after pouring more rewrites the same key, so the projector
+// updates in place with no duplicates. Two guards: until the room has
+// joined the tap does nothing (tap again), and a send with zero drops
+// does nothing rather than wiping the key.
+function sendDrops() {
+  if (typeof shareReady === 'function' ? !shareReady() : !window.shareConnected) return;
+  const counted = drops.filter(d => d.inside && !d.doomed);
+  if (counted.length === 0) return;
+  shareSet('drops.' + PHONE_NICK, {
+    name: PHONE_NICK,
+    // The drop's colour is the palette hex it was baked from (Step 18:
+    // palette[step + 5]), sent as-is — no round-trip through p5 Color.
+    drops: counted.map(d => ({ f: stepFreq(d.step), c: PALETTES[paletteIndex][d.step + 5] }))
+  });
 }
 
 // The glass: white body (bowl + stem + foot), with the grey liquid drawn on
@@ -262,6 +314,14 @@ function drawReplayWords() {
 function mousePressed(e) {
   if (e && e.target && e.target !== document.querySelector('canvas')) return false;
   if (e && e.button !== undefined && e.button !== 0) return false;
+  // V2 Step 4: the send button is hit-tested before any pour logic —
+  // pressing it must never pour, never counts toward the hint's two
+  // taps, and never starts swirl tracking. A right/middle press still
+  // does nothing at all.
+  if (overSendButton(mouseX, mouseY)) {
+    sendDrops();
+    return false;
+  }
   if (fingerDown) return false; // only the first finger counts
   fingerDown = true;
   fingerId = e && e.pointerId !== undefined ? e.pointerId : null;
