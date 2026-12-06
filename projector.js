@@ -26,19 +26,6 @@ let wordsGone = false;
 // reload even if (Step 16) drops later spill back out of the glass.
 let replayWords = false;
 
-// Step 15 — the lean. Tilt is measured as a deviation from neutral:
-// the first real sensor reading after the unlock tap is "where you were
-// holding the phone", so a phone held at a casual angle doesn't drift on
-// its own. Level back to neutral and everything settles and re-freezes.
-let neutralX = null;
-let neutralY = null;
-
-// Screen Wake Lock (the skill's pattern; not a p5-phone feature): only
-// touches reset the phone's auto-lock timer, and tilting is hands-free,
-// so ask from mouseReleased or the screen dims mid-lean.
-let wakeLock = null;
-let wantAwake = false;
-
 // Every note leaves a drop: {x, y, col, step, inside, fadeStart, doomed,
 // spawnT, squashAt, squashAmp, squashDur, vx, vy, settled, restMs}. The
 // color is baked in at creation (it follows the note's pitch along this
@@ -105,11 +92,8 @@ const BASE_FREQ = 220;
 
 // Step 18 — the drop palettes: the five gradient strips of
 // references/drops-color-randomize.png, each sampled at 11 evenly
-// spaced points across the strip (11 = the 11 pitch steps). setup()
-// picks one row at random per page load, and a drop's color is its
-// step's stop — step -5 (lowest, screen left) = the strip's left end,
-// step +5 (highest, screen right) = its right end. The colors are
-// exactly as in the image, opaque (drawDrops passes its own alpha).
+// spaced points across the strip (11 = the 11 pitch steps). 
+
 const PALETTES = [
   ['#4C6080', '#4C6080', '#4C6A8C', '#4D83AB', '#6A86AE', '#CD839D', '#EC938A', '#F6BA79', '#F8D67E', '#FFDF9B', '#FFE1A9'],
   ['#84404D', '#84404D', '#8C4352', '#A84D64', '#BB5973', '#D67991', '#D9C28C', '#A5E1AB', '#7EE7D6', '#A8EADC', '#BBEADC'],
@@ -129,13 +113,7 @@ let bgImage;
 async function setup() {
   createCanvas(windowWidth, windowHeight);
   background(0); // black shows while the image loads
-  lockGestures();
-  blockSelection();
-  // Step 18: one of the five strips at random — a fresh palette each load.
-  paletteIndex = floor(random(PALETTES.length));
-  // Step 15: one box unlocks sound AND motion — iOS shows its motion
-  // permission dialog right after this tap (Android shows nothing).
-  enablePermissionsTap(['sensors', 'sound'], 'Tap to enable sound + motion');
+
   // The browser drops the wake lock while the page is hidden; the skill's
   // pattern asks again when it comes back (iOS only needs the first tap).
   document.addEventListener('visibilitychange', () => {
@@ -148,116 +126,10 @@ async function setup() {
 
 function draw() {
   background(0);
-  // Step 17: the artwork, full height at its own aspect ratio — the width
-  // follows the height, so on a portrait phone the sides crop away evenly
-  // and nothing stretches. Recomputed each frame, so windowResized() needs
-  // nothing extra; drawn as-is (no tint, no filter) so the hue is untouched.
-  if (bgImage) {
-    const w = bgImage.width * height / bgImage.height;
-    image(bgImage, (width - w) / 2, 0, w, height);
-  }
-  drawGlass();
-  drawDrops();
-  if (replayWords) drawReplayWords(); // Step 14: from first full, for good
-  else if (!wordsGone) drawHint();     // the two share the one spot at the top
-  advanceReplay(); // the sweep, once a swirl has started it
+
+
 }
 
-// The glass: white body (bowl + stem + foot), with the grey liquid drawn on
-// top of the bowl so a white rim stays visible. All geometry is in screen
-// fractions, so it matches the reference drawing at any portrait size.
-function drawGlass() {
-  const w = width;
-  const h = height;
-
-  noStroke();
-
-  // White bowl. The grey liquid triangle is drawn on top of it, which
-  // leaves the white edge showing as the glass rim.
-  fill(255);
-  triangle(0.06 * w, 0.245 * h, 0.94 * w, 0.245 * h, 0.5 * w, 0.575 * h);
-
-  // Grey liquid — a triangle under the bowl's top edge.
-  fill(155);
-  const liquid = liquidTriangle();
-  triangle(liquid[0].x, liquid[0].y, liquid[1].x, liquid[1].y, liquid[2].x, liquid[2].y);
-
-  // Stem, slightly flared toward the foot.
-  fill(255);
-  quad(
-    0.485 * w, 0.56 * h,
-    0.515 * w, 0.56 * h,
-    0.528 * w, 0.858 * h,
-    0.472 * w, 0.858 * h
-  );
-
-  // Foot.
-  ellipse(0.5 * w, 0.872 * h, 0.65 * w, 0.038 * h);
-}
-
-// The grey liquid's three corners in pixels — the single source of truth:
-// drawn here, and used again in Step 7 to decide whether a drop counts
-// toward filling (drop center inside this triangle = counts).
-function liquidTriangle() {
-  return [
-    { x: 0.115 * width, y: 0.262 * height },
-    { x: 0.885 * width, y: 0.262 * height },
-    { x: 0.5 * width, y: 0.545 * height },
-  ]; 
-}
-
-// The white bowl's lowest point (drawGlass's bottom tip). Step 16: a
-// drop that was never counted starts fading the moment it falls below
-// the bowl — watched live every frame, no spawn-time prediction.
-function bowlBottomY() {
-  return 0.575 * height;
-}
-
-// Is (px, py) inside the grey liquid triangle? The classic sign test:
-// the point must be on the same side of all three edges. A point exactly
-// on an edge counts as inside.
-function pointInTriangle(px, py, a, b, c) {
-  const d1 = edgeSign(px, py, a, b);
-  const d2 = edgeSign(px, py, b, c);
-  const d3 = edgeSign(px, py, c, a);
-  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
-  const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
-  return !(hasNeg && hasPos);
-}
-
-function edgeSign(px, py, a, b) {
-  return (px - b.x) * (a.y - b.y) - (a.x - b.x) * (py - b.y);
-}
-
-function drawHint() {
-  fill(255);
-  textAlign(CENTER, CENTER);
-  textSize(max(14, 0.04 * width));
-  text('swipe anywhere to pour a drink', width / 2, height * 0.1);
-}
-
-// Step 14 — the words that appear when the glass first reads full and
-// never leave (until a reload), in the hint's spot near the top. The two
-// lines share that one spot, so from first full the hint never draws
-// again — even if the second tap (Step 3) hasn't happened yet.
-function drawReplayWords() {
-  fill(255);
-  textAlign(CENTER, CENTER);
-  textSize(max(14, 0.04 * width));
-  text('make one swirl then hold still,\n to hear the melody replay :D', width / 2, height * 0.1);
-}
-
-// Tap anywhere and hold: start one note at the touched position. The
-// hint words survive the first tap and go on the second (Step 3 as
-// revised). The sound-enable box tap doesn't count (its target is the
-// overlay, not the canvas), so the words survive until the first real
-// touch — a bug that testing caught in Glass Harp.
-// Laptop: only a left click counts as a tap; right/middle must not start
-// a note. Only the first finger counts; extra fingers are ignored.
-// A tap never starts the replay (Step 9 revised): when the glass is full
-// the press only tracks the finger, so a swirl can still fire, and while
-// a sweep runs the sweep owns the sound. Return false so p5-phone keeps
-// handling the gesture.
 function mousePressed(e) {
   if (e && e.target && e.target !== document.querySelector('canvas')) return false;
   if (e && e.button !== undefined && e.button !== 0) return false;
@@ -274,7 +146,7 @@ function mousePressed(e) {
   return false;
 }
 
-// Lift (or a system cancel of the tracked finger) -> silence, and — hold
+// Lift (or a system cancel of the tracked mouse) -> silence, and — hold
 // to listen (Step 9 as revised) — a running sweep stops at once. A
 // second finger lifting changes nothing.
 function mouseReleased(e) {
@@ -289,15 +161,6 @@ function mouseReleased(e) {
     }
     stopReplay();
   }
-  // Step 15: keep the screen on while the hands are busy tilting. iOS
-  // only counts a tap once the finger lifts, so ask here, not on press.
-  const awake = wakeLock !== null && !wakeLock.released;
-  if ('wakeLock' in navigator && !awake) {
-    wantAwake = true;
-    requestWakeLock();
-  }
-  return false;
-}
 
 async function requestWakeLock() {
   try {
@@ -305,28 +168,6 @@ async function requestWakeLock() {
   } catch (err) {
     // Refused (power saving, low battery, blocked iframe) — fine, skip.
   }
-}
-
-// While the tracked finger moves: its path always feeds the swirl
-// detector (Step 9), and if a live note is on, horizontal position picks
-// the pentatonic step — the note slides ~100 ms to the new step and one
-// more drop is left there. While a sweep runs the sweep owns the
-// oscillator, so the step and the drops still update (they join the next
-// replay) but no frequency is written. Vertical position is ignored, a
-// still finger never changes the step, and other fingers are ignored
-// (only the tracked one counts).
-function mouseDragged(e) {
-  if (!fingerDown) return false;
-  if (e && e.pointerId !== undefined && fingerId !== null && e.pointerId !== fingerId) return false;
-  trackSwirl(mouseX, mouseY);
-  if (!holding) return false;
-  const step = stepAt(mouseX);
-  if (step !== currentStep) {
-    currentStep = step;
-    if (!replaying) osc.freq(stepFreq(step), 0.1); // ~100 ms slide between steps
-    addDrop();                                      // one more drop per pitch-step change
-  }
-  return false;
 }
 
 // Step 9 (revised) — watching the tracked finger for a swirl. Points are
@@ -491,49 +332,6 @@ function checkFull() {
     if (!replaying) stopNote(); // mid-sweep the sweep owns the sound
     replayWords = true; // Step 14: first full → the line appears for good
   }
-}
-
-// Step 15 — how hard the screen leans right now, in px/s². Deviation
-// from neutral (the first real reading after the unlock tap), radians
-// as-is — no angleMode change, the sway formula is radians. A small
-// dead-band swallows hand jitter, then it scales with how far you lean;
-// capped at ~46° so a spin can't fling the drink. Axes follow p5's own
-// tilt idiom: rotationY -> screen x, rotationX -> screen y.
-function tiltAccel() {
-  if (!window.sensorsEnabled) return { x: 0, y: 0 };
-  const rx = rotationX;
-  const ry = rotationY;
-  if (!Number.isFinite(rx) || !Number.isFinite(ry)) return { x: 0, y: 0 };
-  if (neutralX === null) {
-    // First real reading = where you were holding the phone. Exactly
-    // (0, 0) is the pre-sensor initial value, not a posture — keep waiting.
-    if (rx !== 0 || ry !== 0) {
-      neutralX = rx;
-      neutralY = ry;
-    }
-    return { x: 0, y: 0 };
-  }
-  const k = height * 1.2; // px/s² per radian of lean — slow and heavy
-  return {
-    x: k * deadband(constrain(ry - neutralY, -0.8, 0.8)),
-    y: k * deadband(constrain(rx - neutralX, -0.8, 0.8))
-  };
-}
-
-// Ignore leans under ~4.6° (a steady hand does nothing), then grow
-// continuously from zero so crossing the line never snaps.
-function deadband(v) {
-  const a = abs(v);
-  if (a <= 0.08) return 0;
-  return (v < 0 ? -1 : 1) * (a - 0.08);
-}
-
-// Fall physics: from rest at the very top of the screen a drop reaches
-// the liquid in ~0.6 s (the plan's 0.5-0.7 s), speeding up the whole
-// way down.
-function fallGravity() {
-  const surfaceY = liquidTriangle()[0].y;
-  return (2 * surfaceY) / (0.6 * 0.6);
 }
 
 // Step 13 — once a drop is in the liquid it sinks: a slow, viscous
@@ -887,27 +685,4 @@ function advanceReplay() {
       osc.amp(0, 0.05); // silence when the sweep ends
     }
   }
-}
-
-// Keep the canvas full-screen when the window changes size, so the
-// black still reaches every edge (reused verbatim from Glass Harp).
-function windowResized() {
-  resizeCanvas(windowWidth, windowHeight);
-}
-
-// iPhone: holding a finger shows the magnifier and starts selecting the
-// page. lockGestures() blocks long-press menus, but iOS text selection is
-// a separate mechanism, so turn it off for the whole page. Nothing on this
-// screen is text to select. The CSS is injected from here so index.html
-// keeps only its agreed p5.sound line.
-function blockSelection() {
-  const style = document.createElement('style');
-  style.textContent =
-    '*, *::before, *::after {' +
-    ' -webkit-user-select: none; user-select: none;' +
-    ' -webkit-touch-callout: none;' +
-    ' -webkit-tap-highlight-color: transparent;' +
-    '}';
-  document.head.appendChild(style);
-  document.addEventListener('selectstart', (e) => e.preventDefault());
 }
