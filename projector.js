@@ -220,8 +220,9 @@ function drawExtras() {
 
   // The hint — the drink's lowercase style, its size, its spot near the
   // top. It is always true here, so unlike the drink it never leaves.
+  textFont('BASKVILL');
   textSize(L.hintSize);
-  text('circle to replay', L.x, height * 0.1);
+  text('swirl to replay', L.x, height * 0.1);
 
   // The live note count — every dot on screen right now, so it follows
   // sends, replaces and clears at once.

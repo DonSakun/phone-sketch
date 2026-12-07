@@ -1,17 +1,28 @@
 // Room set up
 
-// V2 Step 4: this phone's name in the room — phone-### , session-only
-// (a plain in-memory const; nothing stored, a reload invents a new one).
-// It rides in `me` so the projector's names list can tell phones apart.
-// `quiet: true`: this page only ever writes its own state and never
-// reads other phones' values — the skill's rule for such pages (an
-// older worker just ignores it; shareQuiet tells you which happened).
-const PHONE_NICK = 'phone-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+// V2 Step 4: this phone's name in the room — a random drink from the
+// list below, session-only (a plain in-memory const; nothing stored, a
+// reload re-pours a new one). It rides in `me` so the projector's names
+// list can tell phones apart.
+const DRINKS = ['pina colada', 'cosmopolitan', 'martini', 'bloody mary', 'screwdriver',
+                'B-52', 'aviation', 'jack rose', 'chrysanthemum', 'blue lagoon'];
+const PHONE_NICK = DRINKS[Math.floor(Math.random() * DRINKS.length)];
+
+// The key this phone's drops live under: the drink plus a short random
+// tail. With ten drinks two phones can draw the same one, and the
+// skill's unique-key rule means a shared key would overwrite the other
+// phone's sends. The tail is never displayed — the names list shows
+// only the drink — it just keeps the keys apart. Session-only, like
+// the name: a reload re-pours both.
+const DROP_KEY = 'drops.' + PHONE_NICK + '-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
 
 shareSetup({
   host: 'https://p5-phone-share.npuckett.workers.dev',
   room: 'a1-onyx',
   app: 'my-project',
+  // `quiet: true`: this page only ever writes its own state and never
+  // reads other phones' values — the skill's rule for such pages (an
+  // older worker just ignores it; shareQuiet tells you which happened).
   quiet: true,
   me: { name: PHONE_NICK }
 });
@@ -196,19 +207,19 @@ function drawSendButton() {
   ellipse(b.x, b.y, SEND_R * 2, SEND_R * 2);
 }
 
-// Tap the button → send every drop poured so far, replace: one key of
-// this phone's own (the skill's unique-key rule), holding exactly the
-// drops the phone's own replay would play — the counted, un-doomed ones
-// (same filter as startReplay) — as { f: Hz, c: palette hex }. Pressing
-// again after pouring more rewrites the same key, so the projector
-// updates in place with no duplicates. Two guards: until the room has
-// joined the tap does nothing (tap again), and a send with zero drops
-// does nothing rather than wiping the key.
+// Tap the button → send every drop poured so far, replace: this
+// phone's own key — DROP_KEY, the drink plus its private tail —
+// holding exactly the drops the phone's own replay would play (the
+// counted, un-doomed ones, same filter as startReplay) as { f: Hz,
+// c: palette hex }. Pressing again after pouring more rewrites the
+// same key, so the projector updates in place with no duplicates. Two
+// guards: until the room has joined the tap does nothing (tap again),
+// and a send with zero drops does nothing rather than wiping the key.
 function sendDrops() {
   if (typeof shareReady === 'function' ? !shareReady() : !window.shareConnected) return;
   const counted = drops.filter(d => d.inside && !d.doomed);
   if (counted.length === 0) return;
-  shareSet('drops.' + PHONE_NICK, {
+  shareSet(DROP_KEY, {
     name: PHONE_NICK,
     // The drop's colour is the palette hex it was baked from (Step 18:
     // palette[step + 5]), sent as-is — no round-trip through p5 Color.
