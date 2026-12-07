@@ -24,7 +24,7 @@ const CIRCLE = { x: 1286, y: 520, r: 438 };
 // without crowding) and their centres stay 50 px clear of it (drop
 // radius + slack), so a dot never touches the stroke.
 const DROP_DIAMETER = 30;
-const SCATTER_R = CIRCLE.r - 50; // 438 - 50 = 388: the disc centres live in
+const SCATTER_R = CIRCLE.r - 20; // 438 - 20 = 418: the disc centres live in
 
 // Step 10 — the crowd's tilt, in image space like everything else: one
 // averaged lean pushes every dot (TILT_PULL px/s² at a full lean),
