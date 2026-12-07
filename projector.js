@@ -42,9 +42,10 @@ const SWIRL_TURN_FRAC = 0.9;    // fire at 90 % of a full turn — a hair under
 // join the NEXT sweep, never this one.
 let swirlPath = [];    // recent path points {x, y, t}, windowed and step-filtered
 let mouseDown = false; // the left button is held: the swirl is being traced
-let replayQueue = [];  // Hz values snapshotted at swirl time
+let replayQueue = [];  // { f: Hz, name } snapshotted at swirl time (Step 9)
 let replayIndex = 0;
 let replaying = false;
+let replayName = '';   // Step 9: whose note is sounding right now
 let replayNextAt = 0;
 let osc = null;
 
@@ -144,6 +145,15 @@ function scatterDrops(payload) {
   return dots;
 }
 
+// Step 9 — the display name for a drops key: the payload's own name
+// (sendDrops always sends one) or, if a payload ever lacks it, the key
+// itself with its private '-<digits>' tail stripped — 'blue lagoon-339'
+// → 'blue lagoon'. (The 'drops.' prefix is the namespace shareSet uses;
+// shared.drops' keys never carry it.)
+function nameFromKey(key) {
+  return key.replace(/^drops\./, '').replace(/-\d+$/, '');
+}
+
 // Diff shared state against what's drawn: new or changed keys get
 // re-scattered, gone keys get dropped. Cheap enough to run every frame
 // (the payload is small; unchanged keys bail out on one string compare).
@@ -162,7 +172,9 @@ function syncDrops() {
     const prev = dropDots[key];
     if (prev && prev.sig === sig) continue; // untouched — keep its dots
     if (!prev) dropKeys.push(key);          // first seen: replay order
-    dropDots[key] = { sig: sig, dots: scatterDrops(src[key]) };
+    // Step 9: keep the owner's name next to its dots — the sweep's
+    // 'played by …' label reads it from here.
+    dropDots[key] = { sig: sig, name: src[key].name || nameFromKey(key), dots: scatterDrops(src[key]) };
   }
 }
 
@@ -389,11 +401,12 @@ function startReplay() {
   for (const key of dropKeys) {
     const set = dropDots[key];
     if (!set) continue;
-    for (const p of set.dots) queue.push(p.f);
+    for (const p of set.dots) queue.push({ f: p.f, name: set.name }); // Step 9: carry the owner
   }
   if (queue.length === 0) return; // the circle is empty — leave it be
   replayQueue = queue;
   replayIndex = 0;
+  replayName = queue[0].name; // Step 9: the first note's owner
   replaying = true;
   replayNextAt = millis();
   ensureOsc();
@@ -418,7 +431,9 @@ function advanceReplay() {
   if (!replaying) return;
   const perNote = max(15, round(12000 / replayQueue.length));
   while (replayIndex < replayQueue.length && millis() >= replayNextAt) {
-    osc.freq(replayQueue[replayIndex], 0.01); // ~10 ms glide between notes
+    const note = replayQueue[replayIndex];
+    osc.freq(note.f, 0.01);  // ~10 ms glide between notes
+    replayName = note.name;  // Step 9: whose note this is
     replayIndex++;
     replayNextAt += perNote;
   }
@@ -426,6 +441,26 @@ function advanceReplay() {
     replaying = false;
     osc.amp(0, 0.05); // silence when the sweep ends
   }
+}
+
+// Step 9 — 'played by <drink>' under the white circle, drawn only while
+// the sweep runs: it appears with the first note, follows the queue's
+// owner (the queue is grouped phone-by-phone, so the name switches
+// cleanly at each phone's group — no per-note flicker), and vanishes
+// the moment the sweep ends or the button lifts. Placed in image space
+// just below the ring and mapped through the artwork's transform, then
+// clamped so it can never fall off the bottom of the window at any
+// window shape. The font matches the extras' (the BASKVILL the left
+// side draws in).
+function drawPlayedBy() {
+  if (!replaying || !replayName) return;
+  textFont('BASKVILL');
+  textSize(max(12, 0.028 * width));
+  fill(255);
+  textAlign(CENTER, CENTER);
+  const cx = bgX + CIRCLE.x * bgScale;
+  const y = min(bgY + (CIRCLE.y + CIRCLE.r + 50) * bgScale, height - 30);
+  text('played by ' + replayName, cx, y);
 }
 
 // Left button down: watch for a circle. Only a press on the canvas
@@ -486,6 +521,7 @@ function draw() {
   drawDrops();     // ...and paint the dots inside the circle
   drawExtras();    // Step 6: hint, count, names — left of the circle
   advanceReplay(); // Step 5: fire the sweep's notes when their time comes
+  drawPlayedBy();  // Step 9: 'played by …' under the circle, while it runs
 }
 
 function windowResized() {
