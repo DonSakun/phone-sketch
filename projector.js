@@ -26,6 +26,18 @@ const CIRCLE = { x: 1286, y: 520, r: 438 };
 const DROP_DIAMETER = 60;
 const SCATTER_R = CIRCLE.r - 50; // 438 - 50 = 388: the disc centres live in
 
+// Step 10 — the crowd's tilt, in image space like everything else: one
+// averaged lean pushes every dot (TILT_PULL px/s² at a full lean),
+// drag (TILT_DRAG) bleeds the speed back off, and there is NO gravity
+// — a level room leaves everything resting where it stands. The dots
+// are CONTAINED: nothing ever passes the white line. EDGE_R is how far
+// a dot's centre may go — the stroke's inner edge (438 − 1.5) minus
+// the dot's radius (30), so a dot at the limit kisses the line and
+// cannot cross it.
+const TILT_PULL = 600;
+const TILT_DRAG = 1.2;
+const EDGE_R = CIRCLE.r - 1.5 - DROP_DIAMETER / 2; // 438 - 1.5 - 30 = 406.5
+
 // Step 5 — the swirl, with the drink's Step 9 criteria (tuned by eye):
 // a full circle (90 % of a turn, either direction) traced while the left
 // button is held, finished within ~3 s, wide enough to read as a circle
@@ -123,7 +135,7 @@ function fitArtwork(w, h) {
 // new ones scattered — so re-sending never duplicates. A key that
 // vanishes (shareClear) takes its dots with it.
 let dropKeys = [];  // nicknames, first seen first
-let dropDots = {};  // nickname -> { sig, dots: [{ x, y, f, c }] } in image space
+let dropDots = {};  // nickname -> { sig, dots: [{ x, y, vx, vy, f, c, col }] } in image space
 
 // One scatter per drop: uniform in the disc (sqrt keeps it even instead
 // of piling into the middle), in IMAGE space — the artwork's transform
@@ -138,11 +150,72 @@ function scatterDrops(payload) {
     dots.push({
       x: CIRCLE.x + cos(a) * r,
       y: CIRCLE.y + sin(a) * r,
-      f: d.f, // Hz — the replay (Step 5) reads this back
-      c: d.c  // the palette hex the phone poured it with
+      vx: 0, vy: 0,  // Step 10: the crowd's tilt gives every dot speed
+      f: d.f,        // Hz — the replay (Step 5) reads this back
+      c: d.c         // the palette hex the phone poured it with
     });
   }
   return dots;
+}
+
+// Step 10 — the crowd's combined lean: the AVERAGE of every guest that
+// has sent one, so one phone is one vote and half the room leaning
+// left against half leaning right cancels to nothing. Guests without a
+// finite x/y (a just-joined phone, this page itself) don't vote.
+function crowdTilt() {
+  let sx = 0, sy = 0, n = 0;
+  const list = (typeof guests !== 'undefined' && guests) ? guests : [];
+  for (const g of list) {
+    if (!g || !Number.isFinite(g.x) || !Number.isFinite(g.y)) continue;
+    sx += g.x;
+    sy += g.y;
+    n++;
+  }
+  return { x: n ? sx / n : 0, y: n ? sy / n : 0, n: n };
+}
+
+// Step 10 — the physics: the crowd's averaged lean pushes, drag bleeds
+// the speed off, and there is deliberately NO gravity term — only the
+// room's tilt moves anything, and a level room lets everything rest
+// where it stands. Containment: a dot may never pass the white line —
+// past EDGE_R its centre is snapped back onto the limit and only the
+// OUTWARD part of its speed is cancelled, so a lean pointing out
+// through the dot pins it there while any sideways lean slides it
+// along the arc (drag bleeds the slide off) and an inward lean peels
+// it back off the rim. Runs every frame on every dot.
+function updateDrops(dt) {
+  const t = crowdTilt();
+  const damp = exp(-TILT_DRAG * dt);
+  for (const key of dropKeys) {
+    const set = dropDots[key];
+    if (!set) continue;
+    for (const p of set.dots) {
+      p.vx += t.x * TILT_PULL * dt;
+      p.vy += t.y * TILT_PULL * dt;
+      p.vx *= damp;
+      p.vy *= damp;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      // The wall: past EDGE_R the dot is put back on the limit circle
+      // and its outward radial speed is dropped — the tangential part
+      // stays, which is the slide along the rim. No fade, no park:
+      // inside the line a dot is simply always here.
+      const dx = p.x - CIRCLE.x;
+      const dy = p.y - CIRCLE.y;
+      const d = sqrt(dx * dx + dy * dy);
+      if (d > EDGE_R) {
+        const nx = dx / d;
+        const ny = dy / d;
+        p.x = CIRCLE.x + nx * EDGE_R;
+        p.y = CIRCLE.y + ny * EDGE_R;
+        const vr = p.vx * nx + p.vy * ny;
+        if (vr > 0) {
+          p.vx -= vr * nx;
+          p.vy -= vr * ny;
+        }
+      }
+    }
+  }
 }
 
 // Step 9 — the display name for a drops key: the payload's own name
@@ -179,8 +252,9 @@ function syncDrops() {
 }
 
 // Paint every phone's dots: image space → screen through the artwork's
-// transform. Motionless by design — no tilt, no gravity, no fade; a dot
-// stays until its phone sends again or the room is cleared.
+// transform. Always every dot — Step 10 contains them in the circle, so
+// nothing ever hides, and a dot stays until its phone sends again or
+// the room is cleared.
 function drawDrops() {
   noStroke();
   const dia = DROP_DIAMETER * bgScale;
@@ -236,8 +310,9 @@ function drawExtras() {
   textSize(L.hintSize);
   text('swirl to replay', L.x, height * 0.1);
 
-  // The live note count — every dot on screen right now, so it follows
-  // sends, replaces and clears at once.
+  // The live note count — every dot received (Step 10: dots are
+  // contained in the circle, so nothing ever drops out of the count);
+  // it follows sends, replaces and clears at once.
   textSize(L.countSize);
   const total = dropKeys.reduce((n, k) => n + (dropDots[k] ? dropDots[k].dots.length : 0), 0);
   text(total + ' notes', L.x, L.countY);
@@ -274,6 +349,21 @@ function drawExtras() {
   fill(255);
   textSize(b.s);
   text('clear', b.x, b.y);
+
+  // Step 10 — the collective tilt, live: the averaged lean the physics
+  // is running on right now (−1..1; x left→right, y top→bottom, like
+  // the drops' own axes). Small, light grey (#ababab), bottom-right —
+  // clear of the QR panel (bottom-left) and of the replay label, which
+  // draws its own fill and alignment after this function returns.
+  const t = crowdTilt();
+  const fx = Math.round(t.x * 100) / 100;
+  const fy = Math.round(t.y * 100) / 100;
+  textSize(max(11, 0.018 * width));
+  textAlign(RIGHT, CENTER);
+  fill('#ababab');
+  text('tilt ' + (fx >= 0 ? '+' : '') + fx.toFixed(2) + ', ' +
+                 (fy >= 0 ? '+' : '') + fy.toFixed(2),
+       width - 24, height - 24);
 }
 
 // The clear button's pill, measured the same way for the drawing and
@@ -401,7 +491,7 @@ function startReplay() {
   for (const key of dropKeys) {
     const set = dropDots[key];
     if (!set) continue;
-    for (const p of set.dots) queue.push({ f: p.f, name: set.name }); // Step 9: carry the owner
+    for (const p of set.dots) queue.push({ f: p.f, name: set.name });
   }
   if (queue.length === 0) return; // the circle is empty — leave it be
   replayQueue = queue;
@@ -518,6 +608,7 @@ function draw() {
   image(bgImage, t.x, t.y, bgImage.width * t.s, bgImage.height * t.s);
 
   syncDrops();     // Step 3: diff shared state, (re)scatter what changed
+  updateDrops(min(deltaTime / 1000, 0.05)); // Step 10: the crowd's lean moves the dots
   drawDrops();     // ...and paint the dots inside the circle
   drawExtras();    // Step 6: hint, count, names — left of the circle
   advanceReplay(); // Step 5: fire the sweep's notes when their time comes

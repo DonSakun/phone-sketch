@@ -183,6 +183,7 @@ function draw() {
   else if (!wordsGone) drawHint();     // the two share the one spot at the top
   drawSendButton(); // V2 Step 4: on top of everything
   drawDrinkLabel(); // V2 Step 8: last of all — the label never leaves
+  sendCrowdTilt();  // V2 Step 10: this phone's lean, for the crowd
   advanceReplay(); // the sweep, once a swirl has started it
 }
 
@@ -243,10 +244,27 @@ function sendDrops() {
   if (counted.length === 0) return;
   shareSet(DROP_KEY, {
     name: PHONE_NICK,
+    // Step 10: a fresh signature on every tap — the projector's replace
+    // then re-scatters ALL of this phone's drops back inside the circle,
+    // so pressing send restores tilt-fallen drops even with nothing new
+    // poured.
+    t: Date.now(),
     // The drop's colour is the palette hex it was baked from (Step 18:
     // palette[step + 5]), sent as-is — no round-trip through p5 Color.
     drops: counted.map(d => ({ f: stepFreq(d.step), c: PALETTES[paletteIndex][d.step + 5] }))
   });
+}
+
+// V2 Step 10 — the crowd tilt: stream this phone's lean into me so the
+// projector can average every phone up. 0.05 steps kill sensor jitter;
+// the skill batches changes (50 ms) and skips unchanged values itself,
+// so there is NO throttling here — the skill forbids it. A page with
+// no sensors never writes x/y, which simply keeps it out of the vote.
+function sendCrowdTilt() {
+  if (!window.sensorsEnabled || !window.me) return;
+  const l = leanNow();
+  me.x = round(l.x * 20) / 20;
+  me.y = round(l.y * 20) / 20;
 }
 
 // The glass: white body (bowl + stem + foot), with the grey liquid drawn on
@@ -593,7 +611,14 @@ function checkFull() {
 // dead-band swallows hand jitter, then it scales with how far you lean;
 // capped at ~46° so a spin can't fling the drink. Axes follow p5's own
 // tilt idiom: rotationY -> screen x, rotationX -> screen y.
-function tiltAccel() {
+// V2 Step 10 — the lean itself, factored out of tiltAccel() so the
+// drink's physics and the crowd tilt (me.x/me.y) share one posture:
+// same first-reading neutral, same rotationY→x / rotationX→y axes,
+// same dead-band, same ±0.8 rad cap. 0 = level; the dead-band's peak
+// at the cap is 0.72 rad — the projector's pull constant absorbs that
+// scale, so no normalization happens here (the drink's maths stays
+// exactly what it was).
+function leanNow() {
   if (!window.sensorsEnabled) return { x: 0, y: 0 };
   const rx = rotationX;
   const ry = rotationY;
@@ -607,11 +632,16 @@ function tiltAccel() {
     }
     return { x: 0, y: 0 };
   }
-  const k = height * 1.2; // px/s² per radian of lean — slow and heavy
   return {
-    x: k * deadband(constrain(ry - neutralY, -0.8, 0.8)),
-    y: k * deadband(constrain(rx - neutralX, -0.8, 0.8))
+    x: deadband(constrain(ry - neutralY, -0.8, 0.8)),
+    y: deadband(constrain(rx - neutralX, -0.8, 0.8))
   };
+}
+
+function tiltAccel() {
+  const k = height * 1.2; // px/s² per radian of lean — slow and heavy
+  const l = leanNow();    // identical maths to before: k × deadband(...)
+  return { x: k * l.x, y: k * l.y };
 }
 
 // Ignore leans under ~4.6° (a steady hand does nothing), then grow
