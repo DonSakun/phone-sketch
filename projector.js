@@ -43,7 +43,7 @@ const EDGE_R = CIRCLE.r - 1.5 - DROP_DIAMETER / 2; // 438 - 1.5 - 30 = 406.5
 // stack. The separation pass at the end of updateDrops() holds centres
 // at least SEP_R apart; past capacity the circle simply jams and they
 // pack tighter (never past the wall).
-const SEP_R = 50;
+const SEP_R = 20;
 
 // Step 5 — the swirl, with the drink's Step 9 criteria (tuned by eye):
 // a full circle (90 % of a turn, either direction) traced while the left
