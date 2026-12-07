@@ -38,6 +38,13 @@ const TILT_PULL = 600;
 const TILT_DRAG = 1.2;
 const EDGE_R = CIRCLE.r - 1.5 - DROP_DIAMETER / 2; // 438 - 1.5 - 30 = 406.5
 
+// Step 11 — the kiss: two 60 px drops may come closer than their
+// diameter but only by 10 px — they touch and slightly overlap, never
+// stack. The separation pass at the end of updateDrops() holds centres
+// at least SEP_R apart; past capacity the circle simply jams and they
+// pack tighter (never past the wall).
+const SEP_R = 50;
+
 // Step 5 — the swirl, with the drink's Step 9 criteria (tuned by eye):
 // a full circle (90 % of a turn, either direction) traced while the left
 // button is held, finished within ~3 s, wide enough to read as a circle
@@ -174,18 +181,47 @@ function crowdTilt() {
   return { x: n ? sx / n : 0, y: n ? sy / n : 0, n: n };
 }
 
+// Step 10 — the wall: past EDGE_R a dot's centre is put back on the
+// limit circle and only its OUTWARD radial speed is dropped — the
+// tangential part stays, which is the slide along the rim. Called after
+// the tilt integration (Step 10) and again after every separation pass
+// (Step 11), so a dot pushed outwards always lands back ON the rim and
+// never outside it.
+function wallHit(p) {
+  const dx = p.x - CIRCLE.x;
+  const dy = p.y - CIRCLE.y;
+  const d = sqrt(dx * dx + dy * dy);
+  if (d > EDGE_R) {
+    const nx = dx / d;
+    const ny = dy / d;
+    p.x = CIRCLE.x + nx * EDGE_R;
+    p.y = CIRCLE.y + ny * EDGE_R;
+    const vr = p.vx * nx + p.vy * ny;
+    if (vr > 0) {
+      p.vx -= vr * nx;
+      p.vy -= vr * ny;
+    }
+  }
+}
+
+// Step 11 — every dot on screen in one flat list, rebuilt each frame
+// inside updateDrops() so the separation pass can walk all pairs
+// without re-walking the key structure. Reused, never reallocated.
+const pairBuf = [];
+
 // Step 10 — the physics: the crowd's averaged lean pushes, drag bleeds
 // the speed off, and there is deliberately NO gravity term — only the
 // room's tilt moves anything, and a level room lets everything rest
 // where it stands. Containment: a dot may never pass the white line —
-// past EDGE_R its centre is snapped back onto the limit and only the
-// OUTWARD part of its speed is cancelled, so a lean pointing out
+// wallHit above puts it back on the limit, so a lean pointing out
 // through the dot pins it there while any sideways lean slides it
 // along the arc (drag bleeds the slide off) and an inward lean peels
-// it back off the rim. Runs every frame on every dot.
+// it back off the rim. Then Step 11's separation pass holds the dots
+// off each other. Runs every frame on every dot.
 function updateDrops(dt) {
   const t = crowdTilt();
   const damp = exp(-TILT_DRAG * dt);
+  pairBuf.length = 0;
   for (const key of dropKeys) {
     const set = dropDots[key];
     if (!set) continue;
@@ -196,26 +232,72 @@ function updateDrops(dt) {
       p.vy *= damp;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      // The wall: past EDGE_R the dot is put back on the limit circle
-      // and its outward radial speed is dropped — the tangential part
-      // stays, which is the slide along the rim. No fade, no park:
-      // inside the line a dot is simply always here.
-      const dx = p.x - CIRCLE.x;
-      const dy = p.y - CIRCLE.y;
-      const d = sqrt(dx * dx + dy * dy);
-      if (d > EDGE_R) {
-        const nx = dx / d;
-        const ny = dy / d;
-        p.x = CIRCLE.x + nx * EDGE_R;
-        p.y = CIRCLE.y + ny * EDGE_R;
-        const vr = p.vx * nx + p.vy * ny;
-        if (vr > 0) {
-          p.vx -= vr * nx;
-          p.vy -= vr * ny;
+      wallHit(p);
+      pairBuf.push(p);
+    }
+  }
+
+  // Step 11 — the separation pass: any pair closer than SEP_R (the
+  // kiss) is pushed apart — each dot half the overlap, along the line
+  // joining them — and the CLOSING speed along that line is cancelled
+  // (inelastic: packs settle instead of buzzing). Three things keep a
+  // loaded pile from squeezing: the pair buffer is SORTED BY ANGLE
+  // first (rim chains and radial stacks then resolve in natural
+  // geometric order — one pass carries a pressed chain to the wall
+  // instead of re-compressing random neighbours mid-pass); the wall is
+  // clamped INSIDE every correction (a dot the wall refuses to let out
+  // gives its half back at once, instead of banking an outward
+  // excursion that an end-of-frame clamp would claw away — that
+  // clawback was what let a sustained lean keep tightening the pile);
+  // and up to SIX passes run per frame, with early exit the moment a
+  // pass corrects nothing — a rested room pays for exactly one scan.
+  // Exactly-coincident dots take a deterministic axis from their
+  // indices so the divide can't blow up; the squared compare keeps
+  // sqrt off the hot path — only an actual overlap pays for it. A
+  // final wall sweep catches anything the passes left outside.
+  pairBuf.sort((a, b) =>
+    Math.atan2(a.y - CIRCLE.y, a.x - CIRCLE.x) - Math.atan2(b.y - CIRCLE.y, b.x - CIRCLE.x));
+  const n = pairBuf.length;
+  const sep2 = SEP_R * SEP_R;
+  for (let pass = 0; pass < 6; pass++) {
+    for (let i = 0; i < n; i++) {
+      const a = pairBuf[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = pairBuf[j];
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= sep2) continue;
+        let d = sqrt(d2);
+        let nx, ny;
+        if (d < 1e-4) { // exact coincidence: any fixed axis will do
+          const ang = i * 2.399963229728653; // golden angle spreads them
+          nx = cos(ang);
+          ny = sin(ang);
+          d = 0;
+        } else {
+          nx = dx / d;
+          ny = dy / d;
         }
+        const push = (SEP_R - d) / 2;
+        a.x += nx * push;
+        a.y += ny * push;
+        b.x -= nx * push;
+        b.y -= ny * push;
+        const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (closing < 0) {
+          const half = closing / 2;
+          a.vx -= half * nx;
+          a.vy -= half * ny;
+          b.vx += half * nx;
+          b.vy += half * ny;
+        }
+        wallHit(a); // Step 11: clamp inside the correction — the wall
+        wallHit(b); // must never claw separation back at frame end
       }
     }
   }
+  for (let i = 0; i < n; i++) wallHit(pairBuf[i]);
 }
 
 // Step 9 — the display name for a drops key: the payload's own name
