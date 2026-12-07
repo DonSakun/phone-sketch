@@ -5,7 +5,9 @@
 // reload re-pours a new one). It rides in `me` so the projector's names
 // list can tell phones apart.
 const DRINKS = ['pina colada', 'cosmopolitan', 'martini', 'bloody mary', 'screwdriver',
-                'B-52', 'aviation', 'jack rose', 'chrysanthemum', 'blue lagoon'];
+                'B-52', 'aviation', 'jack rose', 'chrysanthemum', 'blue lagoon',
+                'Brandy', 'death in the afternoon', 'Corpse reviver #2', 'moon river', 'my fair lady'
+              ];
 const PHONE_NICK = DRINKS[Math.floor(Math.random() * DRINKS.length)];
 
 // The key this phone's drops live under: the drink plus a short random
