@@ -189,43 +189,67 @@ function draw() {
   advanceReplay(); // the sweep, once a swirl has started it
 }
 
-// V2 Step 4 — the send button: a small white circle in the bottom-right
-// corner, clear of the glass's foot (bottom-centre) and the top hint.
-// Size and place tuned by eye; the hit test is the same maths as the
-// drawing, so what you see is what you can press.
-const SEND_R = 22; // 44 px across
+// V2 Step 4/12 — the send button: a white OUTLINE pill in the bottom-right
+// corner reading "pour" (Step 12 — it was a plain filled circle), clear of
+// the glass's foot (bottom-centre) and the top hint. ONE helper measures
+// the pill so the drawing, the hit test and the drink label's shrink
+// limit all share the same maths — what you see is what you can press.
+// Pressing dims it (sendPressed) until a finger lifts. Size and place
+// tuned by eye; the tap height matches the old 44 px circle.
+const SEND_H = 44; // pill height — the old circle's diameter
+let sendPressed = false; // Step 12: the pill is dimmed while the finger is down
 
-function sendButtonPos() {
-  return { x: width - SEND_R - 14, y: height - SEND_R - 14 };
+function sendFontSize() {
+  return max(14, 0.021 * width); // tuned by eye, tracks the screen
+}
+
+function sendButtonBox() {
+  textFont('BASKVILL');
+  textSize(sendFontSize());
+  const w = textWidth('pour') + 30; // 15 px padding a side, like 'clear'
+  return { x: width - w / 2 - 14, y: height - SEND_H / 2 - 14, w: w, h: SEND_H };
 }
 
 function overSendButton(x, y) {
-  const b = sendButtonPos();
-  return dist(x, y, b.x, b.y) <= SEND_R;
+  const b = sendButtonBox();
+  const dx = abs(x - b.x), dy = abs(y - b.y);
+  const r = b.h / 2, cap = b.w / 2 - r;
+  if (dx > b.w / 2 || dy > r) return false;
+  if (dx <= cap) return true; // the straight body
+  return (dx - cap) * (dx - cap) + dy * dy <= r * r; // the rounded end
 }
 
 function drawSendButton() {
-  const b = sendButtonPos();
+  const b = sendButtonBox();
+  const a = sendPressed ? 150 : 255; // Step 12: brief feedback — dim while held
+  noFill();
+  stroke(255, a);
+  strokeWeight(2);
+  rect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, b.h / 2); // CORNER maths: no rectMode leak
   noStroke();
-  fill(255);
-  ellipse(b.x, b.y, SEND_R * 2, SEND_R * 2);
+  fill(255, a);
+  textAlign(CENTER, CENTER);
+  text('pour', b.x, b.y + 1); // font + size already set by the box (+1 = optical centre)
 }
 
 // V2 Step 8 — the permanent drink label: who this phone is in the room,
 // always on screen. Bottom-left, drawn last in draw() so nothing can
 // cover it — the hint leaving on the second tap, the full-glass words
 // and the replay all pass over it. It shrinks a pixel at a time until
-// it fits clear of the send button (bottom-right: width − 58 − 24) and
+// it fits clear of the send button (bottom-right: the PILL's left edge,
+// width − (w + 14) − 24, measured via sendButtonBox — Step 12) and
 // the glass's foot (bottom-centre: the bottom-left corner keeps it out
 // of the way), so even the longest name never reaches the button.
 function drawDrinkLabel() {
+  // Step 12: measure the pill's limit FIRST — sendButtonBox sets the
+  // button's font/size, so the label re-sets its own right below.
+  const maxW = width - (sendButtonBox().w + 14) - 24; // button left edge, minus margins
   fill(255);
   textAlign(LEFT, CENTER);
   textFont('BASKVILL');
   const msg = 'your drink is ' + PHONE_NICK;
   let size = max(11, 0.02 * width);
   textSize(size);
-  const maxW = width - 58 - 24; // the send button's left edge, minus margins
   while (size > 9 && textWidth(msg) > maxW) {
     size--;
     textSize(size);
@@ -371,8 +395,12 @@ function mousePressed(e) {
   // V2 Step 4: the send button is hit-tested before any pour logic —
   // pressing it must never pour, never counts toward the hint's two
   // taps, and never starts swirl tracking. A right/middle press still
-  // does nothing at all.
+  // does nothing at all. Step 12: a press also dims the pill — set
+  // below, cleared on any release, and self-healed by this very line
+  // if a release was ever missed.
+  sendPressed = false;
   if (overSendButton(mouseX, mouseY)) {
+    sendPressed = true;
     sendDrops();
     return false;
   }
@@ -393,6 +421,7 @@ function mousePressed(e) {
 // to listen (Step 9 as revised) — a running sweep stops at once. A
 // second finger lifting changes nothing.
 function mouseReleased(e) {
+  sendPressed = false; // Step 12: ANY lift lights the pill back up
   const id = e && e.pointerId !== undefined ? e.pointerId : null;
   if (fingerDown && (id === null || fingerId === null || id === fingerId)) {
     fingerDown = false;
