@@ -62,6 +62,23 @@ async function setup() {
   // ONE box: sound unlock and joining the room together — the skill's
   // one-box rule. The replay's notes will sound from here (Step 5).
   enablePermissionsTap(['sound', 'share'], 'Tap to enable sound + join');
+  // Step 6 — the QR points at the PHONE page: this file's name in the
+  // current address is swapped for index.html, and the room's join
+  // params ride along by default, so scanning opens the drink page
+  // already aimed at this room. Desktop-only by design — on a phone it
+  // does nothing — so it can stay in the code. On localhost it encodes
+  // the laptop's address: it only scans-to-open once the two pages are
+  // hosted (e.g. GitHub Pages); then setQrUrl('https://…/index.html')
+  // swaps in the real URL with no other change.
+  const qrTarget = new URL(location.href);
+  qrTarget.pathname = qrTarget.pathname.replace(/[^/]*$/, 'index.html');
+  qrTarget.search = '';
+  qrTarget.hash = '';
+  showDesktopQr({
+    url: qrTarget.href,
+    position: 'bottom-left',
+    label: 'Scan to open on your phone'
+  });
   // p5 2.x loads assets here, not in preload() — await it last, so the
   // draw loop starts only once the image is ready (frame 1 has it).
   bgImage = await loadImage('references/ProjectBG.png');
@@ -162,6 +179,56 @@ function drawDrops() {
       fill(p.c);
       ellipse(bgX + p.x * bgScale, bgY + p.y * bgScale, dia, dia);
     }
+  }
+}
+
+// Step 6 — the extras in the dark area left of the circle, painted on
+// top of the artwork: the hint (permanently true on this page, so it
+// never goes away), the live note count, and the connected phones' names
+// — one line, shrunk until it fits, so it can never reach the circle.
+// (The fourth extra, the QR, is a DOM panel fixed bottom-left —
+// showDesktopQr() in setup — not drawn here.) Every x below is the
+// centre of the space left of the circle's left edge, which fitArtwork
+// always keeps on screen, so nothing here can overlap the ring at any
+// window shape.
+function drawExtras() {
+  const leftEdge = bgX + (CIRCLE.x - CIRCLE.r) * bgScale;
+  const x = leftEdge / 2;
+  const maxW = max(60, leftEdge - 24); // text stays clear of the ring
+
+  fill(255);
+  textAlign(CENTER, CENTER);
+
+  // The hint — the drink's lowercase style, its size, its spot near the
+  // top. It is always true here, so unlike the drink it never leaves.
+  const hintSize = max(14, 0.04 * width);
+  textSize(hintSize);
+  text('circle to replay', x, height * 0.1);
+
+  // The live note count — every dot on screen right now, so it follows
+  // sends, replaces and clears at once.
+  const countSize = max(12, 0.028 * width);
+  textSize(countSize);
+  const total = dropKeys.reduce((n, k) => n + (dropDots[k] ? dropDots[k].dots.length : 0), 0);
+  const countY = height * 0.1 + hintSize;
+  text(total + ' notes', x, countY);
+
+  // The connected phones — one line from the guests' me.name (the Step 4
+  // nicknames; the projector's own name never counts), shrunk a pixel at
+  // a time until the line fits the area left of the circle.
+  const names = [];
+  for (const g of (typeof guests !== 'undefined' && guests) ? guests : []) {
+    if (g && g.name && g.name !== (typeof me !== 'undefined' && me && me.name)) names.push(g.name);
+  }
+  const line = names.join(', ');
+  if (line) {
+    textSize(max(11, 0.02 * width));
+    let size = max(11, 0.02 * width);
+    while (size > 9 && textWidth(line) > maxW) {
+      size--;
+      textSize(size);
+    }
+    text(line, x, countY + countSize * 1.6);
   }
 }
 
@@ -359,6 +426,7 @@ function draw() {
 
   syncDrops();     // Step 3: diff shared state, (re)scatter what changed
   drawDrops();     // ...and paint the dots inside the circle
+  drawExtras();    // Step 6: hint, count, names — left of the circle
   advanceReplay(); // Step 5: fire the sweep's notes when their time comes
 }
 
