@@ -26,6 +26,28 @@ const CIRCLE = { x: 1286, y: 520, r: 438 };
 const DROP_DIAMETER = 60;
 const SCATTER_R = CIRCLE.r - 50; // 438 - 50 = 388: the disc centres live in
 
+// Step 5 — the swirl, with the drink's Step 9 criteria (tuned by eye):
+// a full circle (90 % of a turn, either direction) traced while the left
+// button is held, finished within ~3 s, wide enough to read as a circle
+// and not a scribble. Same four numbers as sketch.js, so the two pages
+// feel the same under the hand.
+const SWIRL_WINDOW_MS = 3000;   // finish the whole circle within ~3 s
+const SWIRL_STEP_PX = 5;        // ignore moves smaller than this (tremor)
+const SWIRL_RADIUS_FRAC = 0.07; // mean radius as a fraction of width
+const SWIRL_TURN_FRAC = 0.9;    // fire at 90 % of a full turn — a hair under
+
+// The sweep: a snapshot of the notes on screen at swirl time, in replay
+// order (first-seen key, then each phone's arrival order), played by one
+// sine — about 12 s total, whatever the count. Drops sent while it runs
+// join the NEXT sweep, never this one.
+let swirlPath = [];    // recent path points {x, y, t}, windowed and step-filtered
+let mouseDown = false; // the left button is held: the swirl is being traced
+let replayQueue = [];  // Hz values snapshotted at swirl time
+let replayIndex = 0;
+let replaying = false;
+let replayNextAt = 0;
+let osc = null;
+
 // The artwork and its transform (image space → screen) — recomputed
 // every frame, so windowResized() needs no extra maths. Step 3 reads
 // bgScale/bgX/bgY to place drops.
@@ -143,6 +165,186 @@ function drawDrops() {
   }
 }
 
+// Step 5 — the drink's swirl detector, same criteria and same maths:
+// points only a real step apart (a trembling hand adds nothing) and only
+// from the last ~3 s (a slow wander never adds up); the strongest run of
+// turning anywhere in that path is how much of a circle the pointer has
+// just drawn, and a full circle starts the sweep. Firing clears the
+// path, so one circle fires once: to restart a running sweep you make a
+// new circle. One projector-only rule on top: a point must land INSIDE
+// the white circle (screen space) to count, so pressing and dragging in
+// the left area — the extras of Steps 6-7 — can never start a replay.
+function trackSwirl(x, y) {
+  const now = millis();
+  const path = swirlPath;
+
+  // The drawn circle, mapped to the screen like the dots are.
+  const cx = bgX + CIRCLE.x * bgScale;
+  const cy = bgY + CIRCLE.y * bgScale;
+  const cr = CIRCLE.r * bgScale;
+  if (dist(x, y, cx, cy) >= cr) return; // outside the ring: not part of a swirl
+
+  const last = path[path.length - 1];
+  if (last && dist(last.x, last.y, x, y) < SWIRL_STEP_PX) return; // too small to steer
+  path.push({ x: x, y: y, t: now });
+  while (path.length > 1 && now - path[0].t > SWIRL_WINDOW_MS) path.shift();
+  if (path.length < 6) return; // a circle needs a few corners
+
+  // Signed turning at each vertex, as a running total (prefix sums): the
+  // turning over any stretch of the path is then the difference of two
+  // prefixes. Walk the prefixes once, keeping the earliest extreme in
+  // each direction, and fire on the first run that both clears the
+  // circle bar and swings wide enough — checking candidates as they end
+  // (rather than pairing the global max and min afterwards) so a sharp
+  // reversal elsewhere in the path can't measure the wrong stretch.
+  const turnAt = [0];
+  let acc = 0;
+  for (let i = 1; i + 1 < path.length; i++) {
+    const a = atan2(path[i].y - path[i - 1].y, path[i].x - path[i - 1].x);
+    const b = atan2(path[i + 1].y - path[i].y, path[i + 1].x - path[i].x);
+    let d = b - a;
+    while (d > PI) d -= TWO_PI;
+    while (d < -PI) d += TWO_PI;
+    acc += d;
+    turnAt.push(acc);
+  }
+
+  // Does the stretch path[lo..hi+1] swing wide enough to read as a
+  // circle? — its mean radius from its own centre, so a scribble in
+  // place never counts. The bar follows the window's width like the
+  // drink's, capped at half the drawn circle: on a very wide window the
+  // uncapped bar could exceed the circle itself and make a swirl
+  // impossible.
+  const bar = min(SWIRL_RADIUS_FRAC * width, cr * 0.5);
+  const wideEnough = (lo, hi) => {
+    const sub = path.slice(lo, hi + 2);
+    let cx2 = 0;
+    let cy2 = 0;
+    for (const p of sub) { cx2 += p.x; cy2 += p.y; }
+    cx2 /= sub.length;
+    cy2 /= sub.length;
+    let r = 0;
+    for (const p of sub) r += sqrt((p.x - cx2) * (p.x - cx2) + (p.y - cy2) * (p.y - cy2));
+    return r / sub.length >= bar;
+  };
+
+  const turnBar = SWIRL_TURN_FRAC * TWO_PI;
+  let runMin = turnAt[0];
+  let iRunMin = 0;
+  let runMax = turnAt[0];
+  let iRunMax = 0;
+  for (let k = 1; k < turnAt.length; k++) {
+    // a run climbing (one way round) or dipping (the other way)
+    if (turnAt[k] - runMin >= turnBar && wideEnough(iRunMin, k)) {
+      swirlPath = []; // a fresh circle is needed to fire again
+      startReplay();
+      return;
+    }
+    if (runMax - turnAt[k] >= turnBar && wideEnough(iRunMax, k)) {
+      swirlPath = [];
+      startReplay();
+      return;
+    }
+    if (turnAt[k] < runMin) { runMin = turnAt[k]; iRunMin = k; }
+    if (turnAt[k] > runMax) { runMax = turnAt[k]; iRunMax = k; }
+  }
+}
+
+// One sine, reused for every note — created on first use, which is
+// always after the sound-enable tap has unlocked audio. Laptop
+// speakers only; the phones never make a sound from any of this.
+function ensureOsc() {
+  if (!osc) {
+    osc = new p5.Oscillator('sine');
+    osc.amp(0, 0); // start silent, no ramp
+    osc.start();
+  }
+}
+
+// The swirl fired: snapshot every dot on screen right now — first-seen
+// key order, each phone's drops in the order they arrived — and sweep
+// through their frequencies in one go. Nothing on screen moves; only the
+// sound plays. A swirl mid-sweep simply takes a fresh snapshot and
+// starts again from the top. No notes on screen: nothing happens.
+function startReplay() {
+  const queue = [];
+  for (const key of dropKeys) {
+    const set = dropDots[key];
+    if (!set) continue;
+    for (const p of set.dots) queue.push(p.f);
+  }
+  if (queue.length === 0) return; // the circle is empty — leave it be
+  replayQueue = queue;
+  replayIndex = 0;
+  replaying = true;
+  replayNextAt = millis();
+  ensureOsc();
+  osc.amp(0.3, 0.03); // ~30 ms fade-in, the drink's — no click
+}
+
+// The left button lifted: silence at once (hold to listen, the drink's
+// Step 9 semantics). A sweep left running would also end on its own at
+// ~12 s in advanceReplay().
+function stopReplay() {
+  if (!replaying) return;
+  replaying = false;
+  if (osc) osc.amp(0, 0.05);
+}
+
+// Called every frame: fire each note when its time comes. The spacing
+// keeps the whole sweep about 12 s long whatever the count (about 240 ms
+// per note at 50). If frames are slow (backgrounded tab), it catches up
+// to wall-clock time instead of dragging out. The sweep ends in silence
+// — there is no live note to hand back to on this page.
+function advanceReplay() {
+  if (!replaying) return;
+  const perNote = max(15, round(12000 / replayQueue.length));
+  while (replayIndex < replayQueue.length && millis() >= replayNextAt) {
+    osc.freq(replayQueue[replayIndex], 0.01); // ~10 ms glide between notes
+    replayIndex++;
+    replayNextAt += perNote;
+  }
+  if (replayIndex >= replayQueue.length) {
+    replaying = false;
+    osc.amp(0, 0.05); // silence when the sweep ends
+  }
+}
+
+// Left button down: watch for a circle. Only a press on the canvas
+// counts (the tap box's own events stay out), only the left button
+// starts the watch, and only the first press — a second finger (or a
+// second button) changes nothing. Return false so p5-phone keeps
+// handling the gesture, exactly like the drink.
+function mousePressed(e) {
+  if (e && e.target && e.target !== document.querySelector('canvas')) return false;
+  if (e && e.button !== undefined && e.button !== 0) return false;
+  if (mouseDown) return false;
+  mouseDown = true;
+  swirlPath = [];
+  trackSwirl(mouseX, mouseY); // seeds the path only if inside the white circle
+  return false;
+}
+
+// While the button is held, every move feeds the swirl detector.
+function mouseDragged(e) {
+  if (!mouseDown) return false;
+  trackSwirl(mouseX, mouseY);
+  return false;
+}
+
+// The button lifted: the watch ends, the path is forgotten, and a
+// running sweep stops at once — hold to listen. A plain click or a
+// straight drag never reached startReplay, so lifting changes nothing
+// there.
+function mouseReleased(e) {
+  if (e && e.button !== undefined && e.button !== 0) return false;
+  if (!mouseDown) return false;
+  mouseDown = false;
+  swirlPath = [];
+  stopReplay();
+  return false;
+}
+
 function draw() {
   background(0); // black under everything — it shows in the letterbox
   if (!bgImage) return;
@@ -155,8 +357,9 @@ function draw() {
   // The artwork exactly as authored — no tint(), no colour maths.
   image(bgImage, t.x, t.y, bgImage.width * t.s, bgImage.height * t.s);
 
-  syncDrops(); // Step 3: diff shared state, (re)scatter what changed
-  drawDrops(); // ...and paint the dots inside the circle
+  syncDrops();     // Step 3: diff shared state, (re)scatter what changed
+  drawDrops();     // ...and paint the dots inside the circle
+  advanceReplay(); // Step 5: fire the sweep's notes when their time comes
 }
 
 function windowResized() {
