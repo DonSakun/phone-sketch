@@ -6,8 +6,8 @@
 // list can tell phones apart.
 const DRINKS = ['pina colada', 'cosmopolitan', 'martini', 'bloody mary', 'screwdriver',
                 'B-52', 'aviation', 'jack rose', 'chrysanthemum', 'blue lagoon',
-                'Brandy', 'death in the afternoon', 'Corpse reviver #2', 'moon river', 'my fair lady'
-              ];
+               'brandy', 'death in the afternoon', 'corpse reviver #2', 'moon river', 'my fair lady',
+               'tequila sunrise', 'mojito', 'new york sour', 'angel face', 'french 75'];
 const PHONE_NICK = DRINKS[Math.floor(Math.random() * DRINKS.length)];
 
 // The key this phone's drops live under: the drink plus a short random
@@ -221,6 +221,7 @@ function drawSendButton() {
 function drawDrinkLabel() {
   fill(255);
   textAlign(LEFT, CENTER);
+  textFont('BASKVILL');
   const msg = 'your drink is ' + PHONE_NICK;
   let size = max(11, 0.02 * width);
   textSize(size);
