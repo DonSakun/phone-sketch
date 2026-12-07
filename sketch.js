@@ -182,6 +182,7 @@ function draw() {
   if (replayWords) drawReplayWords(); // Step 14: from first full, for good
   else if (!wordsGone) drawHint();     // the two share the one spot at the top
   drawSendButton(); // V2 Step 4: on top of everything
+  drawDrinkLabel(); // V2 Step 8: last of all — the label never leaves
   advanceReplay(); // the sweep, once a swirl has started it
 }
 
@@ -205,6 +206,27 @@ function drawSendButton() {
   noStroke();
   fill(255);
   ellipse(b.x, b.y, SEND_R * 2, SEND_R * 2);
+}
+
+// V2 Step 8 — the permanent drink label: who this phone is in the room,
+// always on screen. Bottom-left, drawn last in draw() so nothing can
+// cover it — the hint leaving on the second tap, the full-glass words
+// and the replay all pass over it. It shrinks a pixel at a time until
+// it fits clear of the send button (bottom-right: width − 58 − 24) and
+// the glass's foot (bottom-centre: the bottom-left corner keeps it out
+// of the way), so even the longest name never reaches the button.
+function drawDrinkLabel() {
+  fill(255);
+  textAlign(LEFT, CENTER);
+  const msg = 'your drink is ' + PHONE_NICK;
+  let size = max(11, 0.02 * width);
+  textSize(size);
+  const maxW = width - 58 - 24; // the send button's left edge, minus margins
+  while (size > 9 && textWidth(msg) > maxW) {
+    size--;
+    textSize(size);
+  }
+  text(msg, 14, height - 24);
 }
 
 // Tap the button → send every drop poured so far, replace: this
