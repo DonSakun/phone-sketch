@@ -185,33 +185,49 @@ function drawDrops() {
 // Step 6 — the extras in the dark area left of the circle, painted on
 // top of the artwork: the hint (permanently true on this page, so it
 // never goes away), the live note count, and the connected phones' names
-// — one line, shrunk until it fits, so it can never reach the circle.
-// (The fourth extra, the QR, is a DOM panel fixed bottom-left —
-// showDesktopQr() in setup — not drawn here.) Every x below is the
-// centre of the space left of the circle's left edge, which fitArtwork
-// always keeps on screen, so nothing here can overlap the ring at any
-// window shape.
-function drawExtras() {
+// — one line, shrunk until it fits, so it can never reach the circle —
+// and, below them (Step 7), the clear button. (The fourth extra, the
+// QR, is a DOM panel fixed bottom-left — showDesktopQr() in setup —
+// not drawn here.) Every x below is the centre of the space left of the
+// circle's left edge, which fitArtwork() always keeps on screen, so
+// nothing here can overlap the ring at any window shape.
+function extrasLayout() {
   const leftEdge = bgX + (CIRCLE.x - CIRCLE.r) * bgScale;
-  const x = leftEdge / 2;
-  const maxW = max(60, leftEdge - 24); // text stays clear of the ring
+  const hintSize = max(14, 0.04 * width);
+  const countSize = max(12, 0.028 * width);
+  const countY = height * 0.1 + hintSize;
+  const namesY = countY + countSize * 1.6;
+  return {
+    leftEdge: leftEdge,
+    x: leftEdge / 2,                        // centre of the dark area
+    maxW: max(60, leftEdge - 24),           // text stays clear of the ring
+    hintSize: hintSize,
+    countSize: countSize,
+    countY: countY,
+    namesY: namesY,
+    // The clear button sits below the names, clamped well clear of the
+    // QR panel at the bottom-left (by eye: the panel reaches about
+    // 250 px up from the bottom edge).
+    buttonY: min(namesY + countSize * 2.2, height - 300)
+  };
+}
+
+function drawExtras() {
+  const L = extrasLayout();
 
   fill(255);
   textAlign(CENTER, CENTER);
 
   // The hint — the drink's lowercase style, its size, its spot near the
   // top. It is always true here, so unlike the drink it never leaves.
-  const hintSize = max(14, 0.04 * width);
-  textSize(hintSize);
-  text('circle to replay', x, height * 0.1);
+  textSize(L.hintSize);
+  text('circle to replay', L.x, height * 0.1);
 
   // The live note count — every dot on screen right now, so it follows
   // sends, replaces and clears at once.
-  const countSize = max(12, 0.028 * width);
-  textSize(countSize);
+  textSize(L.countSize);
   const total = dropKeys.reduce((n, k) => n + (dropDots[k] ? dropDots[k].dots.length : 0), 0);
-  const countY = height * 0.1 + hintSize;
-  text(total + ' notes', x, countY);
+  text(total + ' notes', L.x, L.countY);
 
   // The connected phones — one line from the guests' me.name (the Step 4
   // nicknames; the projector's own name never counts), shrunk a pixel at
@@ -224,12 +240,46 @@ function drawExtras() {
   if (line) {
     textSize(max(11, 0.02 * width));
     let size = max(11, 0.02 * width);
-    while (size > 9 && textWidth(line) > maxW) {
+    while (size > 9 && textWidth(line) > L.maxW) {
       size--;
       textSize(size);
     }
-    text(line, x, countY + countSize * 1.6);
+    text(line, L.x, L.namesY);
   }
+
+  // Step 7 — the clear button: the one curator (the skill's
+  // one-curator rule — any client could call shareClear(), so only the
+  // projector gets this button, never a phone). Outlined pill, the
+  // same lowercase voice, drawn last so it sits over everything here.
+  const b = clearButtonBox();
+  rectMode(CENTER);
+  stroke(255);
+  strokeWeight(2);
+  noFill();
+  rect(b.x, b.y, b.w, b.h, b.h / 2);
+  noStroke();
+  fill(255);
+  textSize(b.s);
+  text('clear', b.x, b.y);
+}
+
+// The clear button's pill, measured the same way for the drawing and
+// the hit test — the word is measured at its size, so the pill always
+// fits it. Called from mousePressed too; the textSize it sets is
+// rewritten from scratch by drawExtras() every frame anyway.
+function clearButtonBox() {
+  const L = extrasLayout();
+  const s = max(12, 0.02 * width);
+  textSize(s);
+  const w = textWidth('clear') + 30;
+  const h = s + 18;
+  return { x: L.x, y: L.buttonY, w: w, h: h, s: s };
+}
+
+function overClearButton(px, py) {
+  const b = clearButtonBox();
+  return px >= b.x - b.w / 2 && px <= b.x + b.w / 2 &&
+         py >= b.y - b.h / 2 && py <= b.y + b.h / 2;
 }
 
 // Step 5 — the drink's swirl detector, same criteria and same maths:
@@ -386,6 +436,13 @@ function mousePressed(e) {
   if (e && e.target && e.target !== document.querySelector('canvas')) return false;
   if (e && e.button !== undefined && e.button !== 0) return false;
   if (mouseDown) return false;
+  // Step 7: the clear button is hit-tested before the swirl watch —
+  // pressing it must never trace a circle. One curator only: this is
+  // the projector's button; the phones never get one.
+  if (overClearButton(mouseX, mouseY)) {
+    shareClear();
+    return false;
+  }
   mouseDown = true;
   swirlPath = [];
   trackSwirl(mouseX, mouseY); // seeds the path only if inside the white circle
