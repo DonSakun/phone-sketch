@@ -19,7 +19,7 @@ const PHONE_NICK = DRINKS[Math.floor(Math.random() * DRINKS.length)];
 const DROP_KEY = 'drops.' + PHONE_NICK + '-' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
 
 shareSetup({
-  host: 'https://p5-phone-share.npuckett.workers.dev',
+  host: 'https://p5-phone-share.thunchainok.workers.dev',
   room: 'a1-onyx',
   app: 'my-project',
   // `quiet: true`: this page only ever writes its own state and never
