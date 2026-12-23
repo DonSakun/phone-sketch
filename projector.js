@@ -7,7 +7,7 @@
 // Room set up — the same room as sketch.js. Not `quiet`: this page must
 // see every guest's `me` (the names list in Step 6).
 shareSetup({
-  host: 'https://p5-phone-share.npuckett.workers.dev',
+  host: 'https://p5-phone-share.thunchainok.workers.dev',
   room: 'a1-onyx',
   app: 'my-project',
   me: { name: 'thunchanok sakunapaibool' }
